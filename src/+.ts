@@ -1,13 +1,13 @@
 const completionSpec: Fig.Spec = {
   name: "+",
-  description: "Project shortcuts",
+  description: "Frontend shortcuts",
   additionalSuggestions: [
     {
       icon: "fig://icon?type=command",
       name: "Trinity server",
       priority: 100,
       insertValue:
-        "\b\bcd ~/parasut/trinity/ && nvm use 8.16.0 && yarn run ember s\n",
+        "\b\bcd ~/parasut/trinity/ && nvm use 8.16.0 && yarn run ember s --watcher=polling --polling-interval=1000\n",
       description: "Start trinity server",
     },
     {
