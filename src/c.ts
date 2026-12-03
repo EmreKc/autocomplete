@@ -5,7 +5,21 @@ const getPositionalArgs = (tokens: string[]) =>
 const getRoleDisplayName = (name: string, namespace: string) =>
   name.replace(new RegExp(`^${namespace}-`, "i"), "").replace(/-parasut.*/i, "");
 
-const CONTEXTS = ["dev", "staging", "a-parasut"];
+// Pod names end in a random 5-char suffix (".../...-vwf8g"); it tells replicas of a role apart.
+const getPodSuffix = (name: string) => name.slice(-5);
+
+// inshellisense shows only `${icon} ${name}` per row (it ignores `displayName`, and maps
+// fig://icon URLs only when useNerdFont is on), so labels and icons go straight into
+// `name` / `icon` as plain text and emoji.
+const CONTEXTS: { name: string; icon: string }[] = [
+  { name: "dev", icon: "🟢" },
+  { name: "staging", icon: "🟡" },
+  { name: "a-parasut", icon: "🔴" },
+];
+
+// inshellisense swaps a missing/ASCII icon for a default emoji (📦, 🔗, 💲) but prints any
+// non-Latin-1 icon verbatim, so a zero-width space is the only way to show no icon.
+const NO_ICON = "​";
 
 const NAMESPACES = [
   "server",
@@ -27,51 +41,64 @@ const pods: Fig.Generator = {
       `parasut-${namespace}`,
       "--context",
       context,
-      "--output=name",
+      "--no-headers",
     ];
   },
   postProcess: (output, tokens) => {
     const [context, namespace] = getPositionalArgs(tokens);
     const showAll = tokens.includes("--all") || tokens.includes("-a");
-    // Everything typed before the pod token (e.g. "c dev billing ") must be erased so the
-    // insertValue becomes a standalone shell command instead of trailing "c ...".
-    const backspaces = "\b".repeat(tokens.slice(0, -1).join(" ").length + 1);
+    // The typed "c dev billing ..." line must be erased so the insertValue becomes a standalone
+    // shell command. Ctrl+U (zsh kill-whole-line) clears it whatever its length; counting
+    // characters from `tokens` breaks in inshellisense, which omits Fig's trailing "" token and
+    // reuses generator results across keystrokes.
+    const clearLine = "\x15";
 
+    // Lines look like "NAME READY STATUS RESTARTS AGE"; RESTARTS may contain spaces
+    // ("3 (2d ago)"), so AGE is read from the end of the line.
     return output
       .split("\n")
-      .filter(Boolean)
-      .map((line) => line.replace(/^pod\//i, ""))
-      .filter((name) => showAll || /console/i.test(name))
-      .map((name) => ({
-        name,
-        displayName: getRoleDisplayName(name, namespace),
-        icon: "fig://icon?type=command",
-        description: "Pod",
-        insertValue: `${backspaces}kubectl exec ${name} -it -n parasut-${namespace} --context ${context} -- sh\n`,
+      .map((line) => line.trim().split(/\s+/))
+      .filter((columns) => columns.length >= 5)
+      .map((columns) => ({
+        pod: columns[0],
+        ready: columns[1],
+        status: columns[2],
+        age: columns[columns.length - 1],
+      }))
+      .filter(({ pod }) => showAll || /console/i.test(pod))
+      .map(({ pod, ready, status, age }, index) => ({
+        name: `${String(index + 1).padStart(2)}. ${getRoleDisplayName(pod, namespace)} · ${getPodSuffix(pod)}`,
+        icon: NO_ICON,
+        description: `${status} · ${ready} ready · ${age} — ${pod}`,
+        insertValue: `${clearLine}kubectl exec ${pod} -it -n parasut-${namespace} --context ${context} -- sh\n`,
       }));
   },
 };
 
 const namespaceSubcommands: Fig.Subcommand[] = NAMESPACES.map((name) => ({
   name,
-  icon: "fig://icon?type=folder",
+  icon: NO_ICON,
   description: "Namespace",
   options: [
     {
       name: ["--all", "-a"],
+      icon: NO_ICON,
       description: "List every pod in the namespace instead of only console pods",
     },
   ],
   args: {
     name: "Pod",
     description: "Pod to connect to",
+    // Rows start with an index (" 1. console · v594g"), so match anywhere in the name:
+    // typing "con", "v594" or "3" all filter the list.
+    filterStrategy: "fuzzy",
     generators: pods,
   },
 }));
 
-const contextSubcommands: Fig.Subcommand[] = CONTEXTS.map((name) => ({
+const contextSubcommands: Fig.Subcommand[] = CONTEXTS.map(({ name, icon }) => ({
   name,
-  icon: "fig://icon?type=kubernetes",
+  icon,
   description: "Kubernetes context",
   subcommands: namespaceSubcommands,
 }));
